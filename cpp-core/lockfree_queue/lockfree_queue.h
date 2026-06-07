@@ -1,7 +1,4 @@
 #pragma once
-#ifdef _MSC_VER
-#pragma warning(disable : 4324)
-#endif
 
 #include <atomic>
 #include <cstddef>
@@ -55,12 +52,12 @@ public:
     [[nodiscard]] std::expected<void, QueueError> push(const T& item) {
         size_t tail;
         do {
-            tail = m_tail.load(std::memory_order_relaxed);
-            size_t head = m_head.load(std::memory_order_acquire);
+            tail = m_tail.value.load(std::memory_order_relaxed);
+            size_t head = m_head.value.load(std::memory_order_acquire);
             if ((tail - head) >= Size) {
                 return std::unexpected(QueueError::Full);
             }
-        } while (!m_tail.compare_exchange_weak(tail, tail + 1,
+        } while (!m_tail.value.compare_exchange_weak(tail, tail + 1,
                                                   std::memory_order_release,
                                                   std::memory_order_relaxed));
 
@@ -80,7 +77,7 @@ public:
      * @return std::expected<T, QueueError> The popped item on success, QueueError::Empty if queue is empty
      */
     [[nodiscard]] std::expected<T, QueueError> pop() {
-        size_t head = m_head.load(std::memory_order_relaxed);
+        size_t head = m_head.value.load(std::memory_order_relaxed);
         size_t idx = head & (Size - 1);
         Slot& slot = m_buffer[idx];
 
@@ -90,7 +87,7 @@ public:
 
         T out = slot.data;
         slot.seq.store(head + Size, std::memory_order_release);
-        m_head.store(head + 1, std::memory_order_release);
+        m_head.value.store(head + 1, std::memory_order_release);
         return out;
     }
 
@@ -100,8 +97,8 @@ public:
      * @return size_t Number of items in the queue
      */
     size_t size() const {
-        size_t tail = m_tail.load(std::memory_order_relaxed);
-        size_t head = m_head.load(std::memory_order_relaxed);
+        size_t tail = m_tail.value.load(std::memory_order_relaxed);
+        size_t head = m_head.value.load(std::memory_order_relaxed);
         return tail - head;
     }
 
@@ -111,8 +108,8 @@ public:
      * @return true if the queue is empty, false otherwise
      */
     bool empty() const {
-        size_t tail = m_tail.load(std::memory_order_acquire);
-        size_t head = m_head.load(std::memory_order_acquire);
+        size_t tail = m_tail.value.load(std::memory_order_acquire);
+        size_t head = m_head.value.load(std::memory_order_acquire);
         return head == tail;
     }
 
@@ -120,16 +117,14 @@ public:
     LockFreeQueue& operator=(const LockFreeQueue&) = delete;
 
 private:
-    /** @brief Internal slot structure with sequence number for ABA prevention */
-    struct Slot {
-        std::atomic<size_t> seq;
-        T data;
+    struct AlignedIndex {
+        alignas(64) std::atomic<size_t> value{0};
     };
 
     /** @brief Head index for consumer */
-    alignas(64) std::atomic<size_t> m_head{0};
+    AlignedIndex m_head;
     /** @brief Tail index for producers */
-    alignas(64) std::atomic<size_t> m_tail{0};
+    AlignedIndex m_tail;
     /** @brief Ring buffer of slots */
     Slot m_buffer[Size];
 };

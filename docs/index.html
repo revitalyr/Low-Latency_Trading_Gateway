@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Low-Latency Trading Gateway - Documentation</title>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.6.1/dist/mermaid.min.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    min-height: 100vh; padding: 20px; color: #333;
+}
+.container {
+    max-width: 1200px; margin: 0 auto;
+    background: #fff; border-radius: 15px; box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+    overflow: hidden;
+}
+.header {
+    padding: 30px 40px; background: #f8f9fa;
+    border-bottom: 2px solid #e9ecef;
+}
+.header h1 {
+    font-size: 2em; font-weight: 800;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    background-clip: text;
+}
+.header p { color: #6c757d; margin-top: 8px; font-size: 1.1em; }
+.tab-nav {
+    display: flex; gap: 0; background: #f1f3f5;
+    border-bottom: 2px solid #dee2e6; overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+.nav-tab {
+    padding: 14px 20px; cursor: pointer; border: none; background: transparent;
+    font-size: 0.95em; color: #495057; transition: all 0.3s ease;
+    white-space: nowrap; border-bottom: 3px solid transparent;
+    font-weight: 500;
+}
+.nav-tab:hover { background: #e9ecef; transform: translateY(-2px); color: #667eea; }
+.nav-tab.active {
+    background: #fff; color: #667eea; font-weight: 700;
+    border-bottom-color: #667eea; box-shadow: 0 2px 8px rgba(102,126,234,0.2);
+}
+.tab-content { display: none; padding: 30px 40px; }
+.tab-content.active { display: block; animation: fadeIn 0.5s ease; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+.diagram-wrapper { position: relative; margin: 20px 0; }
+.diagram-container {
+    overflow: auto; padding: 20px; padding-top: 50px;
+    border: 1px solid #e9ecef; border-radius: 8px; background: #fff;
+    min-height: 300px; min-width: 400px;
+}
+.diagram-container svg { max-width: none; }
+.scale-controls {
+    position: absolute; top: 8px; right: 10px; z-index: 1000;
+    display: flex; gap: 4px; padding: 6px 10px;
+    background: rgba(255,255,255,0.95); border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+}
+.scale-controls button {
+    width: 32px; height: 32px; border: 1px solid #dee2e6;
+    border-radius: 4px; background: #fff; cursor: pointer;
+    font-size: 16px; display: flex; align-items: center; justify-content: center;
+    transition: all 0.2s; color: #495057;
+}
+.scale-controls button:hover { background: #667eea; color: #fff; border-color: #667eea; }
+.scale-display {
+    min-width: 50px; text-align: center; font-size: 13px;
+    font-weight: 600; color: #495057; display: flex;
+    align-items: center; justify-content: center; padding: 0 6px;
+}
+.feature-section {
+    background: #f8f9fa; border-radius: 8px; padding: 20px;
+    margin: 20px 0; border-left: 4px solid #667eea;
+}
+.feature-section h3 { color: #495057; margin-bottom: 12px; font-size: 1.1em; }
+.feature-list { list-style: none; padding: 0; }
+.feature-list li { padding: 6px 0; color: #555; font-size: 0.95em; }
+.feature-list li::before { content: '✅ '; }
+table {
+    width: 100%; border-collapse: collapse; margin: 16px 0;
+    font-size: 0.9em;
+}
+th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #dee2e6; }
+th { background: #667eea; color: #fff; font-weight: 600; }
+tr:nth-child(even) td { background: #f8f9fa; }
+tr:hover td { background: #e8ecf8; }
+h2 { color: #495057; margin: 24px 0 12px; font-size: 1.4em; }
+h3 { color: #6c757d; margin: 16px 0 8px; font-size: 1.1em; }
+@media (max-width: 768px) {
+    body { padding: 10px; }
+    .header { padding: 20px; }
+    .header h1 { font-size: 1.5em; }
+    .tab-content { padding: 20px; }
+    .nav-tab { padding: 10px 14px; font-size: 0.85em; }
+    .scale-controls button { width: 28px; height: 28px; font-size: 14px; }
+    .container { border-radius: 10px; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+    <div class="header">
+        <h1>Low-Latency Trading Gateway</h1>
+        <p>C++23 low-latency trading gateway with lock-free queue, matching engine, and Boost.Asio networking</p>
+    </div>
+
+    <nav class="tab-nav">
+        <button class="nav-tab active" data-tab="overview">📊 Overview</button>
+        <button class="nav-tab" data-tab="architecture">🏗️ Architecture</button>
+        <button class="nav-tab" data-tab="dataflow">🔄 Data Flow</button>
+        <button class="nav-tab" data-tab="components">⚙️ Core Components</button>
+        <button class="nav-tab" data-tab="security">🛡️ Security</button>
+        <button class="nav-tab" data-tab="deployment">🚀 Deployment</button>
+    </nav>
+
+    <!-- Overview Tab -->
+    <div class="tab-content active" id="overview">
+        <h2>System Overview</h2>
+        <p>The Low-Latency Trading Gateway is a platform-independent C++23 application that processes financial orders with minimal latency. It uses a lock-free MPSC queue for inter-thread communication and Boost.Asio for all networking, eliminating platform-specific socket code.</p>
+
+        <div class="diagram-wrapper">
+            <div class="scale-controls">
+                <button data-scale-delta="-0.1" title="Zoom out">−</button>
+                <span class="scale-display">100%</span>
+                <button data-scale-delta="0.1" title="Zoom in">+</button>
+                <button data-reset-scale="true" title="Reset zoom">⟲</button>
+            </div>
+            <div class="diagram-container">
+                <div class="mermaid" data-original-definition="">
+graph TD
+    classDef core fill:#667eea,stroke:#5a6fd6
+    classDef success fill:#28a745,stroke:#1e7e34
+    classDef warning fill:#ffc107,stroke:#d39e00
+    classDef error fill:#dc3545,stroke:#bd2130
+    classDef aux fill:#6c757d,stroke:#5a6268
+
+    A[Client Application] -->|Send Order| B[Gateway Server]
+    B -->|Parse & Validate| C[Message Parser]
+    C -->|Valid| D[Matching Engine]
+    C -->|Invalid| E[Error Response]
+    D -->|Add/Remove| F[Order Book]
+    D -->|Match| G[Trade Execution]
+    G -->|Trade Event| H[Trade Notifications]
+    H -->|Ack| B
+    B -->|Response| A
+    F -->|Bids/Asks| D
+    D -->|Metrics| I[StatsD Client]
+    I -->|UDP| J[Metrics Backend]
+
+    class A,J aux
+    class B,C,D core
+    class G,H,E warning
+    class I success
+</div></div></div>
+
+        <div class="feature-section">
+            <h3>Key Features</h3>
+            <ul class="feature-list">
+                <li>Lock-free MPSC queue for thread-safe order passing</li>
+                <li>O(1) order matching with bid/ask deque</li>
+                <li>Platform-independent networking via Boost.Asio</li>
+                <li>TLS/SSL support via Boost.Asio SSL stream</li>
+                <li>Async StatsD metrics collection</li>
+                <li>Binary wire protocol with checksum validation</li>
+                <li>C++23 standard with Clang thread-safety annotations</li>
+            </ul>
+        </div>
+
+        <h3>Technology Stack</h3>
+        <table>
+            <tr><th>Component</th><th>Technology</th></tr>
+            <tr><td>Language</td><td>C++23</td></tr>
+            <tr><td>Networking</td><td>Boost.Asio (cross-platform TCP/UDP)</td></tr>
+            <tr><td>Matching Engine</td><td>Custom MPSC lock-free queue + deque order book</td></tr>
+            <tr><td>TLS/SSL</td><td>Boost.Asio SSL stream / OpenSSL</td></tr>
+            <tr><td>Build System</td><td>CMake 3.20+ with vcpkg</td></tr>
+            <tr><td>Testing</td><td>Boost.UT, CTest</td></tr>
+            <tr><td>CI/CD</td><td>GitHub Actions</td></tr>
+        </table>
+    </div>
+
+    <!-- Architecture Tab -->
+    <div class="tab-content" id="architecture">
+        <h2>Architecture & Component Interaction</h2>
+        <p>The system follows a layered architecture: Gateway Server handles client connections, Matching Engine processes orders, and Network layer provides transport abstraction.</p>
+
+        <div class="diagram-wrapper">
+            <div class="scale-controls">
+                <button data-scale-delta="-0.1" title="Zoom out">−</button>
+                <span class="scale-display">100%</span>
+                <button data-scale-delta="0.1" title="Zoom in">+</button>
+                <button data-reset-scale="true" title="Reset zoom">⟲</button>
+            </div>
+            <div class="diagram-container">
+                <div class="mermaid" data-original-definition="">
+sequenceDiagram
+    participant C as Client
+    participant G as Gateway Server
+    participant P as Message Parser
+    participant M as Matching Engine
+    participant O as Order Book
+    participant S as StatsD Client
+
+    C->>G: TCP Connect
+    G->>G: Accept + Add Session
+    C->>G: Send Raw Order Bytes
+    G->>P: Parse & Validate
+    alt Valid NewOrder
+        P->>M: Enqueue Order
+        M->>M: LockFreeQueue push
+        M->>O: add_order
+        O->>O: Insert + Match
+        alt Trade Found
+            O->>M: Trade List
+            M->>G: Trade Callback
+            G->>C: OrderAck + Trade
+            G->>S: Increment Trade Count
+        else No Match
+            O->>M: Empty Trades
+            M->>G: OrderAck Only
+            G->>C: OrderAck
+        end
+    else Invalid Order
+        P->>G: Nullopt
+        G->>C: Error Response
+    end
+    C->>G: Disconnect
+    G->>G: Cleanup Session
+</div></div></div>
+
+        <div class="feature-section">
+            <h3>Architecture Principles</h3>
+            <ul class="feature-list">
+                <li>Dependency inversion: order_gateway depends on interfaces only</li>
+                <li>Single-threaded matching engine with lock-free queue input</li>
+                <li>Non-blocking async I/O via Boost.Asio reactor</li>
+                <li>Value semantics - no heap allocations in hot path</li>
+                <li>Thread safety annotations for Clang -Wthread-safety</li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- Data Flow Tab -->
+    <div class="tab-content" id="dataflow">
+        <h2>Order Processing Pipeline</h2>
+        <p>Each order goes through a well-defined pipeline: reception, parsing, validation, matching, and notification.</p>
+
+        <div class="diagram-wrapper">
+            <div class="scale-controls">
+                <button data-scale-delta="-0.1" title="Zoom out">−</button>
+                <span class="scale-display">100%</span>
+                <button data-scale-delta="0.1" title="Zoom in">+</button>
+                <button data-reset-scale="true" title="Reset zoom">⟲</button>
+            </div>
+            <div class="diagram-container">
+                <div class="mermaid" data-original-definition="">
+graph TD
+    classDef core fill:#667eea,stroke:#5a6fd6
+    classDef success fill:#28a745,stroke:#1e7e34
+    classDef warning fill:#ffc107,stroke:#d39e00
+    classDef error fill:#dc3545,stroke:#bd2130
+    classDef aux fill:#6c757d,stroke:#5a6268
+
+    A[Receive Bytes] --> B[Check Magic Bytes]
+    B -->|Valid| C[Parse Wire Header]
+    B -->|Invalid| D[Reject Connection]
+    C --> E{Message Type}
+    E -->|NewOrder| F[Parse NewOrder]
+    E -->|Cancel| G[Parse CancelOrder]
+    E -->|Modify| H[Parse ModifyOrder]
+    F --> I{Validate Side}
+    I -->|B or S| J[Create Order Object]
+    I -->|Other| K[Return Nullopt]
+    J --> L[Enqueue in LockFreeQueue]
+    L --> M[Consume from Queue]
+    M --> N{Order Type}
+    N -->|ADD| O[Add to OrderBook]
+    N -->|CANCEL| P[Cancel from OrderBook]
+    N -->|MODIFY| Q[Modify in OrderBook]
+    O --> R[Execute Matching]
+    R --> S{Trade Generated}
+    S -->|Yes| T[Create Trade Objects]
+    S -->|No| U[Order Book Updated]
+    T --> V[Execute Trade Callback]
+    V --> W[Send OrderAck + Trade]
+    U --> W
+    P --> W
+    Q --> W
+    W --> X[Serialize Response]
+    X --> Y[Enqueue to Outbox]
+    Y --> Z[Async Write to Socket]
+
+    class A,D aux
+    class B,C,F,G,H,J core
+    class I,K warning
+    class L,M,N,O,R success
+    class T,V,W,X,Y,Z success
+</div></div></div>
+
+        <h3>Order Message Format</h3>
+        <table>
+            <tr><th>Field</th><th>Type</th><th>Size</th><th>Description</th></tr>
+            <tr><td>Type</td><td>uint8_t</td><td>1</td><td>Message type (1=NewOrder, 2=Cancel, 3=Modify)</td></tr>
+            <tr><td>Order ID</td><td>uint64_t</td><td>8</td><td>Unique order identifier</td></tr>
+            <tr><td>Price</td><td>uint64_t</td><td>8</td><td>Order price in fixed-point</td></tr>
+            <tr><td>Quantity</td><td>uint32_t</td><td>4</td><td>Number of shares/lots</td></tr>
+            <tr><td>Symbol</td><td>char[8]</td><td>8</td><td>Ticker symbol (null-padded)</td></tr>
+            <tr><td>Side</td><td>char</td><td>1</td><td>B=Buy, S=Sell</td></tr>
+        </table>
+    </div>
+
+    <!-- Core Components Tab -->
+    <div class="tab-content" id="components">
+        <h2>Core Components</h2>
+        <p>Internal modules and their relationships within the system.</p>
+
+        <div class="diagram-wrapper">
+            <div class="scale-controls">
+                <button data-scale-delta="-0.1" title="Zoom out">−</button>
+                <span class="scale-display">100%</span>
+                <button data-scale-delta="0.1" title="Zoom in">+</button>
+                <button data-reset-scale="true" title="Reset zoom">⟲</button>
+            </div>
+            <div class="diagram-container">
+                <div class="mermaid" data-original-definition="">
+graph TD
+    classDef core fill:#667eea,stroke:#5a6fd6
+    classDef success fill:#28a745,stroke:#1e7e34
+    classDef aux fill:#6c757d,stroke:#5a6268
+
+    subgraph interfaces
+        A[message_types.h]
+        B[thread_safety.h]
+        C[metrics_collector.h]
+    end
+    subgraph lockfree_queue
+        D[LockFreeQueue T Size]
+    end
+    subgraph matching_engine
+        E[MatchingEngine]
+        F[OrderBook]
+    end
+    subgraph network
+        G[TCPServer]
+        H[Message Parser]
+    end
+    subgraph order_gateway
+        I[GatewayServer]
+    end
+
+    E -->|has| D
+    E -->|manages| F
+    I -->|creates| G
+    I -->|owns| E
+    I -->|uses| H
+    I -->|sends metrics| J[StatsDClient]
+    G -->|delivers bytes| H
+    H -->|parsed orders| E
+    G -->|async I/O| K[Boost.Asio]
+    J -->|UDP socket| K
+    F -->|stores| A
+    E -->|uses| C
+    D -->|sequence slots| A
+
+    class A,B,C aux
+    class D,E,F core
+    class G,H,J core
+    class I success
+</div></div></div>
+
+        <h3>Component Details</h3>
+        <table>
+            <tr><th>Component</th><th>File</th><th>Responsibility</th></tr>
+            <tr><td>LockFreeQueue</td><td>lockfree_queue.h</td><td>MPSC ring buffer with sequence numbers, CAS tail, value semantics</td></tr>
+            <tr><td>MatchingEngine</td><td>matching_engine.h</td><td>Worker thread consuming orders from queue, dispatching to OrderBook</td></tr>
+            <tr><td>OrderBook</td><td>order_book.h</td><td>Bid/ask deque with O(1) front erase, O(n) insert via upper_bound</td></tr>
+            <tr><td>TCPServer</td><td>tcp_server.h</td><td>Boost.Asio acceptor + async read/write per session</td></tr>
+            <tr><td>GatewayServer</td><td>gateway_server.h</td><td>Composition root: wires parser, engine, network, TLS</td></tr>
+            <tr><td>StatsDClient</td><td>statsd_client.h</td><td>Async UDP metrics with background flush thread</td></tr>
+        </table>
+
+        <h3>LockFreeQueue Details</h3>
+        <table>
+            <tr><th>Property</th><th>Value</th></tr>
+            <tr><td>Type</td><td>MPSC (Multi-Producer Single-Consumer)</td></tr>
+            <tr><td>Capacity</td><td>Power of 2 (configurable, default 16384)</td></tr>
+            <tr><td>ABA prevention</td><td>Sequence numbers per slot</td></tr>
+            <tr><td>Producer safety</td><td>CAS on m_tail with memory_order_release</td></tr>
+            <tr><td>Storage</td><td>T by value (no heap alloc per push)</td></tr>
+            <tr><td>T requirement</td><td>Trivially copyable</td></tr>
+        </table>
+    </div>
+
+    <!-- Security Tab -->
+    <div class="tab-content" id="security">
+        <h2>Security Architecture</h2>
+        <p>End-to-end TLS encryption for client-server communication using Boost.Asio SSL stream with OpenSSL backend.</p>
+
+        <div class="diagram-wrapper">
+            <div class="scale-controls">
+                <button data-scale-delta="-0.1" title="Zoom out">−</button>
+                <span class="scale-display">100%</span>
+                <button data-scale-delta="0.1" title="Zoom in">+</button>
+                <button data-reset-scale="true" title="Reset zoom">⟲</button>
+            </div>
+            <div class="diagram-container">
+                <div class="mermaid" data-original-definition="">
+graph TD
+    classDef core fill:#667eea,stroke:#5a6fd6
+    classDef success fill:#28a745,stroke:#1e7e34
+    classDef warning fill:#ffc107,stroke:#d39e00
+    classDef error fill:#dc3545,stroke:#bd2130
+    classDef aux fill:#6c757d,stroke:#5a6268
+
+    A[Gateway Startup] --> B{Arguments}
+    B -->|--cert and --key| C[Load TLS Certificates]
+    B -->|No TLS args| D[Plain TCP Mode]
+    C -->|Success| E[Init SSL Context]
+    C -->|Failure| F[Log Error + Exit]
+    E --> G[Set TLS Context on TCPServer]
+    G --> H[Start Accepting Connections]
+    D --> H
+    H --> I[Client Connects]
+    I --> J{TLS Mode}
+    J -->|Yes| K[Start TLS Handshake]
+    J -->|No| L[Begin Plain Read]
+    K -->|Success| M[Encrypted Session]
+    K -->|Failure| N[Close Connection]
+    M --> O[Async Read via SSL Stream]
+    L --> P[Async Read via Plain Socket]
+    O --> Q[Decrypt + Parse]
+    Q --> R[Process Order]
+    P --> Q
+
+    class C,E,G core
+    class K,M,O success
+    class F,N error
+    class D,L aux
+</div></div></div>
+
+        <h3>Security Configuration</h3>
+        <table>
+            <tr><th>Parameter</th><th>CLI Argument</th><th>Description</th></tr>
+            <tr><td>Certificate</td><td>--cert path</td><td>Path to PEM-encoded TLS certificate</td></tr>
+            <tr><td>Private Key</td><td>--key path</td><td>Path to PEM-encoded private key</td></tr>
+            <tr><td>Port</td><td>positional</td><td>TCP port parsed via std::from_chars</td></tr>
+        </table>
+
+        <div class="feature-section">
+            <h3>Security Features</h3>
+            <ul class="feature-list">
+                <li>Optional TLS via Boost.Asio ssl::stream wrapping the same socket</li>
+                <li>Non-blocking async TLS handshake compatible with Asio reactor</li>
+                <li>Binary wire protocol with checksum validation</li>
+                <li>Message length validation before memcpy</li>
+                <li>Side validation in message parser (only B or S accepted)</li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- Deployment Tab -->
+    <div class="tab-content" id="deployment">
+        <h2>Build & Deployment Pipeline</h2>
+        <p>CI/CD pipeline using GitHub Actions with multi-platform matrix builds, sanitizer testing, and SBOM generation.</p>
+
+        <div class="diagram-wrapper">
+            <div class="scale-controls">
+                <button data-scale-delta="-0.1" title="Zoom out">−</button>
+                <span class="scale-display">100%</span>
+                <button data-scale-delta="0.1" title="Zoom in">+</button>
+                <button data-reset-scale="true" title="Reset zoom">⟲</button>
+            </div>
+            <div class="diagram-container">
+                <div class="mermaid" data-original-definition="">
+graph TD
+    classDef core fill:#667eea,stroke:#5a6fd6
+    classDef success fill:#28a745,stroke:#1e7e34
+    classDef warning fill:#ffc107,stroke:#d39e00
+    classDef aux fill:#6c757d,stroke:#5a6268
+
+    A[Push or PR] --> B[GitHub Actions Trigger]
+    B --> C{Matrix}
+    C -->|Ubuntu| D[Configure with vcpkg]
+    C -->|Windows| D
+    D --> E[Build cpp-core]
+    E --> F[Build Tests]
+    F --> G[Run CTest]
+    G --> H[Generate SBOM]
+    H --> I[Upload SBOM Artifact]
+    C -->|Sanitizer Job| J[Install Clang]
+    J --> K[Configure with vcpkg + Sanitizer]
+    K --> L[Build with ASan/UBSan/TSan]
+    L --> M[Run Tests with Halt on Error]
+    M --> N{All Pass}
+    N -->|Yes| O[Success]
+    N -->|No| P[Fail Pipeline]
+
+    subgraph Docker
+        Q[Build Rust API Image]
+        R[Start Postgres]
+        S[Start Redis]
+        T[docker-compose up]
+    end
+
+    class A,B,C aux
+    class D,E,F,G core
+    class H,I aux
+    class J,K,L core
+    class M,N,O warning
+    class P error
+</div></div></div>
+
+        <h3>Build Commands</h3>
+        <table>
+            <tr><th>Step</th><th>Command</th></tr>
+            <tr><td>Configure</td><td>cmake -B build -S cpp-core -DCMAKE_TOOLCHAIN_FILE=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake</td></tr>
+            <tr><td>Build</td><td>cmake --build build --config Release --parallel</td></tr>
+            <tr><td>Test</td><td>ctest --test-dir build/tests -C Release --output-on-failure</td></tr>
+            <tr><td>Run</td><td>./build/order_gateway/order_gateway 8080 --cert cert.pem --key key.pem</td></tr>
+        </table>
+
+        <h3>CI Matrix</h3>
+        <table>
+            <tr><th>Job</th><th>OS</th><th>Config</th><th>Sanitizer</th></tr>
+            <tr><td>build-and-test</td><td>ubuntu-latest, windows-latest</td><td>Debug, Release</td><td>None</td></tr>
+            <tr><td>sanitize</td><td>ubuntu-latest</td><td>Debug</td><td>address, undefined, thread</td></tr>
+        </table>
+    </div>
+</div>
+
+<script>
+const mermaidReady = (async function() {
+    await mermaid.initialize({
+        startOnLoad: false,
+        theme: 'default',
+        themeVariables: {
+            primaryColor: '#667eea',
+            primaryTextColor: '#333',
+            lineColor: '#667eea',
+            secondaryColor: '#764ba2',
+            fontSize: '14px'
+        },
+        flowchart: { useMaxWidth: false, htmlLabels: true },
+        sequence: { useMaxWidth: false }
+    });
+})();
+</script>
+<script src="mermaid-height-util.js"></script>
+<script>
+(async function() {
+    await mermaidReady;
+
+    const adj = new MermaidHeightAdjuster();
+    adj.setupTabSwitching();
+    adj.setupScaleControls();
+
+    // Store original mermaid definitions
+    document.querySelectorAll('.mermaid').forEach(el => {
+        el.dataset.originalDefinition = el.textContent.trim();
+    });
+
+    // Render initial tab (overview) after DOM settles
+    setTimeout(() => {
+        adj.renderAndScale('overview');
+    }, 250);
+
+    // Re-render on window resize
+    let resizeTimer;
+    window.addEventListener('resize', function() {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+            const activeTab = document.querySelector('.tab-content.active');
+            if (activeTab) {
+                const container = activeTab.querySelector('.diagram-container');
+                if (container) adj.adjustDiagram(container);
+            }
+        }, 250);
+    });
+})();
+</script>
+</body>
+</html>

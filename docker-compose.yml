@@ -1,8 +1,6 @@
-version: '3.8'
-
 services:
   postgres:
-    image: postgres:15-alpine
+    image: postgres:15-alpine@sha256:df7bca0066e6f60cc3dd32faa70caddec20e2c22b58932f79498e5704b23854a
     environment:
       POSTGRES_DB: trading_platform
       POSTGRES_USER: trading_user
@@ -14,7 +12,7 @@ services:
       - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
     ports:
       - "6379:6379"
     command: redis-server --appendonly yes

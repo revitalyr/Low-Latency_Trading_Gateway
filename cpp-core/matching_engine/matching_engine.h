@@ -1,74 +1,121 @@
 #pragma once
 
 #include "order_book.h"
+#include "lockfree_queue/lockfree_queue.h"
+#include "metrics_collector.h"
 #include <unordered_map>
-#include <memory>
-#include <mutex>
 #include <thread>
 #include <atomic>
-#include "../lockfree_queue/lockfree_queue.h"
+#include <string>
+#include <memory>
+#include <expected>
+#include <functional>
 
 namespace trading {
 
+/**
+ * @brief Matching engine for processing and matching trading orders
+ * 
+ * The MatchingEngine manages multiple order books (one per trading symbol) and processes
+ * orders in a lock-free queue. It runs a background worker thread that continuously processes
+ * orders and generates trades when buy and sell orders match.
+ */
 class MatchingEngine {
-private:
-    // Order books by symbol
-    std::unordered_map<std::string, std::shared_ptr<OrderBook>> order_books_;
-    
-    // Thread safety
-    mutable std::shared_mutex engine_mutex_;
-    
-    // Message queue for processing orders
-    LockFreeQueue<std::shared_ptr<Order>, 10000> order_queue_;
-    
-    // Worker threads
-    std::vector<std::thread> worker_threads_;
-    std::atomic<bool> running_{false};
-    
-    // Statistics
-    std::atomic<uint64_t> orders_processed_{0};
-    std::atomic<uint64_t> trades_executed_{0};
-    std::atomic<uint64_t> total_volume_{0};
-    
-    // Worker thread function
-    void process_orders();
-    
-    // Internal methods
-    std::shared_ptr<OrderBook> get_or_create_order_book(const std::string& symbol);
-    void handle_trade(const Trade& trade);
-    
 public:
-    MatchingEngine();
+    /** @brief Result type for start operation */
+    using StartResult = std::expected<void, std::string>;
+    /** @brief Callback type for trade notifications */
+    using OnTradeCallback = std::function<void(const Trade&)>;
+
+    /**
+     * @brief Construct a new Matching Engine object
+     * 
+     * @param metrics Optional metrics collector for performance monitoring
+     */
+    explicit MatchingEngine(IMetricsCollector* metrics = nullptr);
+    
+    /**
+     * @brief Destroy the Matching Engine object
+     */
     ~MatchingEngine();
+
+    /**
+     * @brief Start the matching engine worker thread
+     * 
+     * @return StartResult Empty on success, error message on failure
+     */
+    [[nodiscard]] StartResult start();
     
-    // Engine control
-    bool start();
+    /**
+     * @brief Stop the matching engine and join the worker thread
+     */
     void stop();
-    bool is_running() const { return running_.load(); }
     
-    // Order operations
-    std::vector<Trade> add_order(uint64_t order_id, const std::string& symbol, 
-                                bool is_buy, uint64_t quantity, uint64_t price);
-    bool cancel_order(uint64_t order_id);
-    bool modify_order(uint64_t order_id, uint64_t new_quantity, uint64_t new_price);
+    /**
+     * @brief Add an order to the processing queue
+     * 
+     * @param order The order to add
+     */
+    void add_order(const Order& order);
     
-    // Query operations
-    uint64_t get_best_bid(const std::string& symbol) const;
-    uint64_t get_best_ask(const std::string& symbol) const;
-    uint64_t get_spread(const std::string& symbol) const;
+    /**
+     * @brief Cancel an existing order
+     * 
+     * @param order_id The ID of the order to cancel
+     * @return true if the order was cancelled, false if not found
+     */
+    [[nodiscard]] bool cancel_order(uint64_t order_id);
     
-    // Statistics
-    uint64_t get_orders_processed() const { return orders_processed_.load(); }
-    uint64_t get_trades_executed() const { return trades_executed_.load(); }
-    uint64_t get_total_volume() const { return total_volume_.load(); }
-    
-    // Market data
-    std::vector<std::string> get_symbols() const;
-    size_t get_order_count(const std::string& symbol) const;
-    
-    // Disable copy and assignment
-    MatchingEngine(const MatchingEngine&) = delete;
-    MatchingEngine& operator=(const MatchingEngine&) = delete;
+    /**
+     * @brief Modify an existing order
+     * 
+     * @param order_id The ID of the order to modify
+     * @param new_quantity The new quantity
+     * @param new_price The new price
+     * @return true if the order was modified, false if not found
+     */
+    [[nodiscard]] bool modify_order(uint64_t order_id, uint32_t new_quantity, uint64_t new_price);
+
+    /**
+     * @brief Set a callback to be notified of trades
+     * 
+     * @param callback The callback function
+     */
+    void set_trade_callback(OnTradeCallback callback);
+
+private:
+    /** @brief Worker thread function that processes orders from the queue */
+    void process_orders();
+
+    /** @brief Running flag for the worker thread */
+    using AtomicBool = std::atomic<bool>;
+    /** @brief Worker thread type */
+    using WorkerThread = std::thread;
+    /** @brief Lock-free queue for incoming orders */
+    using OrderQueue = LockFreeQueue<Order, 16384>;
+    /** @brief Trading symbol type */
+    using Symbol = std::string;
+    /** @brief Order book pointer type */
+    using BookPtr = std::unique_ptr<OrderBook>;
+    /** @brief Map of symbols to order books */
+    using OrderBooks = std::unordered_map<Symbol, BookPtr>;
+    /** @brief Map of order IDs to symbols */
+    using OrderSymbolMap = std::unordered_map<uint64_t, Symbol>;
+
+    /** @brief Flag indicating if the engine is running */
+    AtomicBool m_running{false};
+    /** @brief Background worker thread */
+    WorkerThread m_worker_thread;
+    /** @brief Queue for incoming orders */
+    OrderQueue m_order_queue;
+    /** @brief Order books for each symbol */
+    OrderBooks m_order_books;
+    /** @brief Mapping from order IDs to their symbols */
+    OrderSymbolMap m_order_id_to_symbol;
+    /** @brief Callback for trade notifications */
+    OnTradeCallback m_trade_callback;
+    /** @brief Metrics collector (optional) */
+    IMetricsCollector* m_metrics;
 };
 
-} // namespace trading
+}

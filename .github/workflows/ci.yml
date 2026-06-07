@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+env:
+  VCPKG_ROOT: ${{ runner.os == 'Windows' && 'C:\vcpkg' || '/usr/local/share/vcpkg' }}
+
+jobs:
+  build-and-test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        config: [Debug, Release]
+      fail-fast: false
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache vcpkg installed
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_ROOT }}/installed
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ runner.os }}-
+
+      - name: Configure (cpp-core)
+        shell: bash
+        run: |
+          cmake -B build/core -S cpp-core \
+            -DCMAKE_BUILD_TYPE=${{ matrix.config }} \
+            -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Build (cpp-core)
+        shell: bash
+        run: cmake --build build/core --config ${{ matrix.config }} --parallel
+
+      - name: Configure (tests)
+        shell: bash
+        run: |
+          cmake -B build/tests -S tests \
+            -DCMAKE_BUILD_TYPE=${{ matrix.config }} \
+            -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Build (tests)
+        shell: bash
+        run: cmake --build build/tests --config ${{ matrix.config }} --parallel
+
+      - name: Run tests
+        shell: bash
+        working-directory: build/tests
+        run: ctest -C ${{ matrix.config }} --output-on-failure --timeout 120
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: ${{ github.workspace }}
+          format: cyclonedx-json
+          output-file: sbom.cdx.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ runner.os }}-${{ matrix.config }}
+          path: sbom.cdx.json
+
+  sanitize:
+    strategy:
+      matrix:
+        sanitizer: [address, undefined, thread]
+      fail-fast: false
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang
+        run: sudo apt-get update && sudo apt-get install -y clang libc++-dev
+
+      - name: Cache vcpkg installed
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.VCPKG_ROOT }}/installed
+          key: vcpkg-san-${{ matrix.sanitizer }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-san-${{ matrix.sanitizer }}-
+
+      - name: Configure (cpp-core)
+        shell: bash
+        run: |
+          cmake -B build/core -S cpp-core \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake" \
+            -DUSE_SANITIZER=${{ matrix.sanitizer }} \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_COMPILER=clang
+
+      - name: Build (cpp-core)
+        shell: bash
+        run: cmake --build build/core --parallel
+
+      - name: Configure (tests)
+        shell: bash
+        run: |
+          cmake -B build/tests -S tests \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_TOOLCHAIN_FILE="${{ env.VCPKG_ROOT }}/scripts/buildsystems/vcpkg.cmake" \
+            -DUSE_SANITIZER=${{ matrix.sanitizer }} \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_C_COMPILER=clang
+
+      - name: Build (tests)
+        shell: bash
+        run: cmake --build build/tests --parallel
+
+      - name: Run tests
+        shell: bash
+        working-directory: build/tests
+        run: ctest --output-on-failure --timeout 120
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1

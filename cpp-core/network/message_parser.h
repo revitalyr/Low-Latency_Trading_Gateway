@@ -1,96 +1,102 @@
 #pragma once
-
-#include <cstdint>
-#include <cstring>
-#include <string>
-#include <chrono>
+#include "imessage_parser.h"
 
 namespace trading {
 
-struct Order {
-    uint64_t order_id;
-    uint64_t quantity;
-    uint64_t price;
-    bool is_buy;
-    std::string symbol;
-    uint64_t timestamp;
-    
-    Order(uint64_t id, uint64_t qty, uint64_t px, bool buy, const std::string& sym)
-        : order_id(id), quantity(qty), price(px), is_buy(buy), symbol(sym)
-        , timestamp(std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count()) {}
-};
-
-enum class MessageType : uint8_t {
-    NEW_ORDER = 1,
-    CANCEL_ORDER = 2,
-    MODIFY_ORDER = 3,
-    ORDER_ACK = 4,
-    ORDER_REJECT = 5,
-    TRADE = 6,
-    MARKET_DATA = 7
-};
-
-#pragma pack(push, 1)
-struct MessageHeader {
-    uint32_t length;      // Total message length including header
-    uint32_t sequence;    // Sequence number
-    uint64_t timestamp;   // Unix timestamp in nanoseconds
-    MessageType type;     // Message type
-    uint32_t checksum;    // Simple checksum for integrity
-};
-
-struct NewOrder {
-    char symbol[16];      // Stock symbol (null-terminated)
-    uint64_t order_id;    // Unique order identifier
-    bool is_buy;          // true for buy, false for sell
-    uint64_t quantity;    // Order quantity
-    uint64_t price;       // Price in cents
-    uint8_t order_type;   // 0=Market, 1=Limit
-};
-
-struct CancelOrder {
-    uint64_t order_id;    // Order to cancel
-};
-
-struct ModifyOrder {
-    uint64_t order_id;    // Order to modify
-    uint64_t new_quantity; // New quantity
-    uint64_t new_price;   // New price
-};
-
-struct OrderAck {
-    uint64_t order_id;    // Order ID
-    bool accepted;        // true if accepted
-    uint64_t timestamp;   // Processing timestamp
-    char reason[64];      // Rejection reason if not accepted
-};
-
-struct Trade {
-    char symbol[16];      // Symbol
-    uint64_t buy_order_id; // Buy order ID
-    uint64_t sell_order_id; // Sell order ID
-    uint64_t quantity;    // Trade quantity
-    uint64_t price;       // Trade price
-    uint64_t timestamp;   // Trade timestamp
-};
-#pragma pack(pop)
-
-class MessageParser {
-private:
-    static uint32_t calculate_checksum(const char* data, size_t length);
-    
+/**
+ * @brief Binary message parser for trading protocol messages
+ * 
+ * The BinaryMessageParser implements the IMessageParser interface for parsing
+ * and serializing binary trading protocol messages including orders, acknowledgments,
+ * and trades. It supports checksum validation for message integrity.
+ */
+class BinaryMessageParser : public IMessageParser {
 public:
-    static bool validate_message(const MessageHeader& header, const char* payload);
-    static MessageHeader parse_header(const char* data, size_t length);
-    static NewOrder parse_new_order(const char* data);
-    static CancelOrder parse_cancel_order(const char* data);
-    static ModifyOrder parse_modify_order(const char* data);
+    /**
+     * @brief Calculate checksum for data validation
+     * 
+     * @param data The data to calculate checksum for
+     * @return uint32_t The calculated checksum
+     */
+    [[nodiscard]] static uint32_t calculate_checksum(std::span<const char> data);
+
+    /**
+     * @brief Parse message header from binary data
+     * 
+     * @param data The binary data containing the header
+     * @return MessageHeader The parsed message header
+     */
+    [[nodiscard]] MessageHeader parse_header(std::span<const char> data) override;
     
-    static size_t serialize_message(MessageType type, const void* payload, 
-                                   char* buffer, size_t buffer_size);
-    static size_t serialize_order_ack(const OrderAck& ack, char* buffer);
-    static size_t serialize_trade(const Trade& trade, char* buffer);
+    /**
+     * @brief Validate message integrity using checksum
+     * 
+     * @param header The message header
+     * @param payload The message payload
+     * @return true if message is valid, false otherwise
+     */
+    [[nodiscard]] bool validate_message(const MessageHeader& header, std::span<const char> payload) override;
+    
+    /**
+     * @brief Parse a NewOrder message from binary data
+     * 
+     * @param data The binary data containing the NewOrder message
+     * @return std::expected<NewOrder, ParseError> The parsed order or error
+     */
+    [[nodiscard]] std::expected<NewOrder, ParseError> parse_new_order(std::span<const char> data) override;
+    
+    /**
+     * @brief Parse a CancelOrder message from binary data
+     * 
+     * @param data The binary data containing the CancelOrder message
+     * @return CancelOrder The parsed cancel order
+     */
+    [[nodiscard]] CancelOrder parse_cancel_order(std::span<const char> data) override;
+    
+    /**
+     * @brief Parse a ModifyOrder message from binary data
+     * 
+     * @param data The binary data containing the ModifyOrder message
+     * @return ModifyOrder The parsed modify order
+     */
+    [[nodiscard]] ModifyOrder parse_modify_order(std::span<const char> data) override;
+    
+    /**
+     * @brief Serialize an OrderAck message to binary format
+     * 
+     * @param ack The order acknowledgment to serialize
+     * @param buffer The buffer to write the serialized data to
+     * @return size_t Number of bytes written
+     */
+    [[nodiscard]] size_t serialize_order_ack(const OrderAck& ack, std::span<char> buffer) override;
+    
+    /**
+     * @brief Serialize a Trade message to binary format
+     * 
+     * @param trade The trade to serialize
+     * @param buffer The buffer to write the serialized data to
+     * @return size_t Number of bytes written
+     */
+    [[nodiscard]] size_t serialize_trade(const Trade& trade, std::span<char> buffer) override;
+    
+    /**
+     * @brief Parse a generic order message from binary data
+     * 
+     * @param data The binary data containing the order message
+     * @return std::expected<Order, ParseError> The parsed order or error
+     */
+    [[nodiscard]] std::expected<Order, ParseError> parse(std::span<const uint8_t> data) override;
+
+private:
+    /**
+     * @brief Serialize a message to binary format
+     * 
+     * @param type The message type
+     * @param payload Pointer to the payload data
+     * @param buffer The buffer to write the serialized data to
+     * @return size_t Number of bytes written
+     */
+    [[nodiscard]] size_t serialize_message(MessageType type, const void* payload, std::span<char> buffer);
 };
 
 } // namespace trading

@@ -1,148 +1,261 @@
 #include "tcp_server.h"
+#include "constants/numeric_constants.h"
+#include "constants/string_constants.h"
 #include <iostream>
-#include <cstring>
-
-#ifdef _WIN32
-    #include <winsock2.h>
-    #include <ws2tcpip.h>
-    #define CLOSE_SOCKET closesocket
-    #define SOCKET_ERROR_TYPE SOCKET
-    #define GET_LAST_ERROR WSAGetLastError()
-#else
-    #include <sys/socket.h>
-    #include <netinet/in.h>
-    #include <unistd.h>
-    #include <arpa/inet.h>
-    #define CLOSE_SOCKET close
-    #define SOCKET_ERROR_TYPE int
-    #define GET_LAST_ERROR errno
-#endif
 
 namespace trading {
+using namespace trading::defs;
 
-TCPServer::TCPServer(uint16_t port) : port_(port), server_fd_(-1) {
-#ifdef _WIN32
-    WSADATA wsaData;
-    if (WSAStartup(MAKEWORD(2, 2), &wsaData) != 0) {
-        throw std::runtime_error("WSAStartup failed");
+// ---- Session ----------------------------------------------------------------
+
+TCPServer::Session::Session(boost::asio::ip::tcp::socket sock,
+                            boost::asio::ssl::context* ssl_ctx,
+                            SocketFd fd)
+    : m_socket(std::move(sock))
+    , m_fd(fd)
+    , m_handshake_done(false)
+    , m_write_in_progress(false) {
+    m_temp.resize(TCP_BUFFER_SIZE);
+    if (ssl_ctx) {
+        m_ssl_stream = std::make_unique<
+            boost::asio::ssl::stream<boost::asio::ip::tcp::socket&>>(
+                m_socket, *ssl_ctx);
     }
-#endif
+}
+
+TCPServer::Session::~Session() {
+    close();
+}
+
+void TCPServer::Session::start(MessageHandler on_msg, DisconnectHandler on_disc) {
+    m_on_msg = std::move(on_msg);
+    m_on_disc = std::move(on_disc);
+
+    if (m_ssl_stream) {
+        do_tls_handshake();
+    } else {
+        do_read();
+    }
+}
+
+void TCPServer::Session::close() {
+    boost::system::error_code ec;
+    if (m_ssl_stream) {
+        m_ssl_stream->shutdown(ec);
+    }
+    m_socket.close(ec);
+}
+
+void TCPServer::Session::send(std::span<const char> data) {
+    m_outbox.emplace_back(data.begin(), data.end());
+    if (!m_write_in_progress) {
+        do_write();
+    }
+}
+
+void TCPServer::Session::do_tls_handshake() {
+    auto self = shared_from_this();
+    m_ssl_stream->async_handshake(boost::asio::ssl::stream_base::server,
+        [this, self](const boost::system::error_code& ec) {
+            if (!ec) {
+                m_handshake_done = true;
+                std::cout << STR_MSG_TLS_HANDSHAKE_COMPLETE << m_fd << ")" << std::endl;
+                do_read();
+            } else {
+                std::cerr << STR_MSG_TLS_HANDSHAKE_FAILED << m_fd
+                          << "): " << ec.message() << std::endl;
+                if (m_on_disc) m_on_disc(m_fd);
+            }
+        });
+}
+
+void TCPServer::Session::do_read() {
+    auto self = shared_from_this();
+    auto buf = boost::asio::buffer(m_temp);
+
+    if (m_ssl_stream) {
+        m_ssl_stream->async_read_some(buf,
+            [this, self](const boost::system::error_code& ec, size_t bytes) {
+                on_read(ec, bytes);
+            });
+    } else {
+        m_socket.async_read_some(buf,
+            [this, self](const boost::system::error_code& ec, size_t bytes) {
+                on_read(ec, bytes);
+            });
+    }
+}
+
+void TCPServer::Session::on_read(const boost::system::error_code& ec, size_t bytes) {
+    if (ec) {
+        if (ec != boost::asio::error::eof &&
+            ec != boost::asio::error::connection_reset) {
+            std::cerr << STR_MSG_READ_ERROR << m_fd << "): " << ec.message() << std::endl;
+        }
+        if (m_on_disc) m_on_disc(m_fd);
+        return;
+    }
+
+    m_buffer.insert(m_buffer.end(), m_temp.data(), m_temp.data() + bytes);
+
+    if (m_on_msg) {
+        while (!m_buffer.empty()) {
+            std::span<const char> buf(m_buffer.data(), m_buffer.size());
+            size_t consumed = m_on_msg(m_fd, buf);
+            if (consumed == 0) break;
+            if (consumed > m_buffer.size()) consumed = m_buffer.size();
+            m_buffer.erase(m_buffer.begin(),
+                           m_buffer.begin() + static_cast<ptrdiff_t>(consumed));
+        }
+    }
+
+    do_read();
+}
+
+void TCPServer::Session::do_write() {
+    if (m_outbox.empty()) {
+        m_write_in_progress = false;
+        return;
+    }
+
+    m_write_in_progress = true;
+    auto self = shared_from_this();
+    auto& msg = m_outbox.front();
+
+    auto handler = [this, self](const boost::system::error_code& ec, size_t) {
+        if (ec) {
+            std::cerr << STR_MSG_WRITE_ERROR << m_fd << "): " << ec.message() << std::endl;
+            if (m_on_disc) m_on_disc(m_fd);
+            return;
+        }
+        m_outbox.pop_front();
+        do_write();
+    };
+
+    if (m_ssl_stream) {
+        boost::asio::async_write(*m_ssl_stream,
+            boost::asio::buffer(msg.data(), msg.size()), std::move(handler));
+    } else {
+        boost::asio::async_write(m_socket,
+            boost::asio::buffer(msg.data(), msg.size()), std::move(handler));
+    }
+}
+
+// ---- TCPServer --------------------------------------------------------------
+
+TCPServer::TCPServer(Port port)
+    : m_acceptor(m_io_ctx)
+    , m_ssl_ctx(nullptr)
+    , m_port(port) {
 }
 
 TCPServer::~TCPServer() {
     stop();
-#ifdef _WIN32
-    WSACleanup();
-#endif
 }
 
-bool TCPServer::start() {
-    server_fd_ = socket(AF_INET, SOCK_STREAM, 0);
-    if (server_fd_ < 0) {
-        std::cerr << "Socket creation failed" << std::endl;
-        return false;
+void TCPServer::set_tls_context(boost::asio::ssl::context* ctx) {
+    m_ssl_ctx = ctx;
+}
+
+TCPServer::StartResult TCPServer::start() {
+    try {
+        boost::asio::ip::tcp::endpoint endpoint(boost::asio::ip::tcp::v4(), m_port);
+        m_acceptor.open(endpoint.protocol());
+        m_acceptor.set_option(boost::asio::ip::tcp::acceptor::reuse_address(true));
+        m_acceptor.bind(endpoint);
+        m_acceptor.listen(TCP_BACKLOG);
+
+        do_accept();
+
+        m_running.store(true);
+        m_reactor_thread = std::thread([this]() {
+            try {
+                m_io_ctx.run();
+            } catch (const std::exception& e) {
+                std::cerr << "IO context error: " << e.what() << std::endl;
+            }
+        });
+
+        std::cout << STR_MSG_TCP_STARTED << m_port
+                  << (m_ssl_ctx ? " (TLS)" : "")
+                  << STR_MSG_BOOST_ASIO << std::endl;
+        return {};
+    } catch (const boost::system::system_error& e) {
+        return std::unexpected(std::string(STR_MSG_SOCKET_ERROR) + e.what());
     }
+}
 
-    int opt = 1;
-    if (setsockopt(server_fd_, SOL_SOCKET, SO_REUSEADDR, 
-                   reinterpret_cast<const char*>(&opt), sizeof(opt)) < 0) {
-        std::cerr << "Setsockopt failed" << std::endl;
-        CLOSE_SOCKET(server_fd_);
-        return false;
-    }
+void TCPServer::do_accept() {
+    auto self = shared_from_this();
+    m_acceptor.async_accept(
+        [this, self](const boost::system::error_code& ec,
+                     boost::asio::ip::tcp::socket socket) {
+            if (!ec) {
+                SocketFd fd = static_cast<SocketFd>(socket.native_handle());
 
-    struct sockaddr_in address;
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = INADDR_ANY;
-    address.sin_port = htons(port_);
+                // Set TCP_NODELAY
+                boost::system::error_code nec;
+                socket.set_option(boost::asio::ip::tcp::no_delay(true), nec);
 
-    if (bind(server_fd_, reinterpret_cast<struct sockaddr*>(&address), 
-             sizeof(address)) < 0) {
-        std::cerr << "Bind failed" << std::endl;
-        CLOSE_SOCKET(server_fd_);
-        return false;
-    }
+                auto session = std::make_shared<Session>(
+                    std::move(socket), m_ssl_ctx, fd);
 
-    if (listen(server_fd_, 128) < 0) {
-        std::cerr << "Listen failed" << std::endl;
-        CLOSE_SOCKET(server_fd_);
-        return false;
-    }
+                session->start(m_message_handler, m_disconnect_handler);
 
-    running_.store(true);
-    worker_threads_.emplace_back(&TCPServer::accept_connections, this);
-    
-    std::cout << "TCP Server started on port " << port_ << std::endl;
-    return true;
+                {
+                    std::lock_guard<std::mutex> lock(m_sessions_mutex);
+                    m_sessions[fd] = session;
+                }
+
+                if (m_connect_handler) {
+                    m_connect_handler(fd);
+                }
+
+                std::cout << STR_MSG_CLIENT_CONNECTED << fd << ")" << std::endl;
+            }
+
+            if (m_running.load()) {
+                do_accept();
+            }
+        });
 }
 
 void TCPServer::stop() {
-    running_.store(false);
-    
-    if (server_fd_ >= 0) {
-        CLOSE_SOCKET(server_fd_);
-        server_fd_ = -1;
-    }
-    
-    for (auto& thread : worker_threads_) {
-        if (thread.joinable()) {
-            thread.join();
-        }
-    }
-    worker_threads_.clear();
-}
+    m_running.store(false);
 
-void TCPServer::accept_connections() {
-    while (running_.load()) {
-        struct sockaddr_in client_addr;
-        socklen_t client_len = sizeof(client_addr);
-        
-        int client_fd = accept(server_fd_, 
-                              reinterpret_cast<struct sockaddr*>(&client_addr), 
-                              &client_len);
-        
-        if (client_fd < 0) {
-            if (running_.load()) {
-                std::cerr << "Accept failed" << std::endl;
-            }
-            continue;
-        }
-        
-        std::cout << "Client connected: " << inet_ntoa(client_addr.sin_addr) 
-                  << ":" << ntohs(client_addr.sin_port) << std::endl;
-        
-        // Handle client in a separate thread
-        worker_threads_.emplace_back([this, client_fd]() {
-            handle_client(client_fd);
-        });
+    boost::system::error_code ec;
+    m_acceptor.close(ec);
+
+    m_io_ctx.stop();
+
+    if (m_reactor_thread.joinable()) {
+        m_reactor_thread.join();
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_sessions_mutex);
+        m_sessions.clear();
     }
 }
 
-void TCPServer::handle_client(int client_fd) {
-    char buffer[4096];
-    
-    while (running_.load()) {
-        ssize_t bytes_read = recv(client_fd, buffer, sizeof(buffer), 0);
-        
-        if (bytes_read <= 0) {
-            if (bytes_read == 0) {
-                std::cout << "Client disconnected" << std::endl;
-            } else {
-                std::cerr << "Recv error" << std::endl;
-            }
-            break;
-        }
-        
-        if (message_handler_) {
-            message_handler_(client_fd, buffer, static_cast<size_t>(bytes_read));
-        }
+void TCPServer::send(SocketFd client_fd, std::span<const char> data) {
+    std::lock_guard<std::mutex> lock(m_sessions_mutex);
+    auto it = m_sessions.find(client_fd);
+    if (it != m_sessions.end()) {
+        it->second->send(data);
     }
-    
-    CLOSE_SOCKET(client_fd);
 }
 
-void TCPServer::set_message_handler(std::function<void(int, const char*, size_t)> handler) {
-    message_handler_ = std::move(handler);
+void TCPServer::set_message_handler(MessageHandler h) {
+    m_message_handler = std::move(h);
+}
+
+void TCPServer::set_connect_handler(ConnectHandler h) {
+    m_connect_handler = std::move(h);
+}
+
+void TCPServer::set_disconnect_handler(DisconnectHandler h) {
+    m_disconnect_handler = std::move(h);
 }
 
 } // namespace trading

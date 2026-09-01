@@ -63,7 +63,7 @@ jobs:
           output-file: sbom.cdx.json
 
       - name: Upload SBOM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom-${{ runner.os }}-${{ matrix.config }}
           path: sbom.cdx.json
